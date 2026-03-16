@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-type ControlAction = "reset" | "forward-press" | "forward-release" | "left-press" | "left-release" | "right-press" | "right-release" | "stop";
+type ControlAction = "reset" | "forward-ready" | "forward-press" | "forward-release" | "backward-ready" | "backward-press" | "backward-release" | "left-press" | "left-release" | "right-press" | "right-release" | "stop";
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -33,22 +33,38 @@ export async function POST(request: Request) {
   try {
     switch (action) {
       case "reset":
-        await sendKey(controlUrl, "R", "deploy");
-        await sleep(120);
         await sendKey(controlUrl, "Backspace", "viewer");
-        await sleep(250);
+        break;
+      case "forward-ready":
         await sendKey(controlUrl, "]", "deploy");
-        await sleep(180);
+        await sleep(1200);
         await sendKey(controlUrl, "9", "viewer");
-        await sleep(180);
+        await sleep(1800);
         await sendKey(controlUrl, "Enter", "deploy");
-        await sleep(180);
+        await sleep(900);
         await sendKey(controlUrl, "2", "deploy");
+        await sleep(500);
+        await sendKey(controlUrl, "W", "deploy");
+        break;
+      case "backward-ready":
+        await sendKey(controlUrl, "]", "deploy");
+        await sleep(1200);
+        await sendKey(controlUrl, "9", "viewer");
+        await sleep(1800);
+        await sendKey(controlUrl, "Enter", "deploy");
+        await sleep(900);
+        await sendKey(controlUrl, "2", "deploy");
+        await sleep(500);
+        await sendKey(controlUrl, "S", "deploy");
         break;
       case "forward-press":
         await sendKey(controlUrl, "W", "deploy");
         break;
+      case "backward-press":
+        await sendKey(controlUrl, "S", "deploy");
+        break;
       case "forward-release":
+      case "backward-release":
       case "left-release":
       case "right-release":
       case "stop":

@@ -259,7 +259,7 @@ form { margin: 0; }
   border: 1px solid var(--line);
   background: #0d1117;
 }
-.sim-iframe { width: 100%; height: 100%; border: 0; background: #0d1117; }
+.sim-iframe { width: 100%; height: 100%; border: 0; background: #0d1117; pointer-events: none; }
 .placeholder {
   display: grid;
   place-items: center;
@@ -291,12 +291,17 @@ form { margin: 0; }
   gap: 1rem;
 }
 .arena-screen-card {
+  position: relative;
   min-height: 72vh;
   border: 1px solid var(--line);
   border-radius: 1.25rem;
   overflow: hidden;
   background: #0d1117;
   box-shadow: 0 24px 80px rgba(17, 24, 39, 0.06);
+}
+.arena-screen-card:focus {
+  outline: 2px solid rgba(255, 255, 255, 0.18);
+  outline-offset: 2px;
 }
 .arena-blank {
   width: 100%;
@@ -313,6 +318,46 @@ form { margin: 0; }
 .arena-vote-card-minimal { width: min(720px, 100%); margin: 0 auto; text-align: center; }
 .vote-card-heading { align-items: center; }
 .centered-actions { justify-content: center; }
+.arena-controls-overlay {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+.arena-controls-row {
+  display: grid;
+  grid-template-columns: repeat(3, 48px);
+  gap: 8px;
+}
+.arena-controls-row-top {
+  margin-bottom: 8px;
+}
+.arena-key-spacer {
+  display: block;
+  width: 48px;
+  height: 48px;
+}
+.arena-key {
+  width: 48px;
+  height: 48px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.74);
+  color: #f8fafc;
+  font: 700 0.95rem/1 "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  cursor: pointer;
+}
+.arena-key:active {
+  transform: translateY(1px);
+  background: rgba(37, 99, 235, 0.48);
+}
 @media (max-width: 900px) {
   .arena-stage-clean { grid-template-columns: 1fr; }
   .arena-screen-card, .arena-blank { min-height: 48vh; }
