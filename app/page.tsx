@@ -1,56 +1,89 @@
 import Link from "next/link";
 
+import { AppBrand } from "@/components/app-brand";
 import { CodeSnippet } from "@/components/code-snippet";
+import { SignInLink } from "@/components/sign-in-link";
+import { getApiBaseUrl, getSiteBaseUrl } from "@/lib/site";
 
 export default function HomePage() {
+  const apiBaseUrl = getApiBaseUrl();
+  const siteBaseUrl = getSiteBaseUrl();
+  const signInHref = `${siteBaseUrl}/api/auth/signin?callbackUrl=${encodeURIComponent(`${siteBaseUrl}/dashboard`)}`;
+
   return (
-    <main>
-      <div className="shell">
-        <header className="topbar">
-          <div className="brand">runrobot</div>
-          <nav className="navlinks">
+    <main className="stack-xl">
+      <header className="site-header">
+        <AppBrand subtitle="Run Your Robot Fast" />
+        <div className="header-actions">
+          <nav className="site-nav" aria-label="Primary">
             <Link href="/arena">Arena</Link>
             <Link href="/leaderboard">Leaderboard</Link>
+            <a href={`${siteBaseUrl}/dashboard`}>Dashboard</a>
           </nav>
-        </header>
+          <SignInLink href={signInHref} />
+        </div>
+      </header>
 
-        <section className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow">Simulator-first API</div>
-            <h1>Launch shared simulator matchups with one API call.</h1>
-            <p>
-              Start php-parkour or NVIDIA SONIC on the same obstacle pack, open the returned browser URL, and compare them
-              side by side with a public vote-backed leaderboard.
+      <section className="hero hero-grid">
+        <div className="hero-copy stack-lg">
+          <div className="stack-md">
+            <h1>
+              Run robots
+              <br />
+              with an API.
+            </h1>
+            <p className="lede">
+              Launch php-parkour and NVIDIA SONIC on the same shared course, compare them side by side, and keep your
+              simulator workflows tied to one developer-facing API.
             </p>
-            <div className="hero-actions">
-              <Link className="button" href="/arena">Open arena</Link>
-              <Link className="secondary-button" href="/leaderboard">View leaderboard</Link>
-            </div>
           </div>
-          <CodeSnippet />
-        </section>
+          <div className="row">
+            <SignInLink href={signInHref} />
+            <Link className="button button-secondary" href="/arena">
+              Try Robot in Browser
+            </Link>
+          </div>
+        </div>
 
-        <section className="grid-3">
-          <article className="feature-card">
-            <h3>Shared asset packs</h3>
-            <p>
-              Start with <code>parkour-v1</code> or <code>parkour-splat-v1</code>. Both route php-parkour and SONIC through the same logical course selection.
-            </p>
-          </article>
-          <article className="feature-card">
-            <h3>Two simulators</h3>
-            <p>
-              Launch <code>amazon/php-parkour</code> in MJLab or <code>nvidia/sonic</code> in planner mode with the same API contract.
-            </p>
-          </article>
-          <article className="feature-card">
-            <h3>Per-pack ELO</h3>
-            <p>
-              Arena votes update a simple head-to-head leaderboard so each shared asset pack can surface its current winner.
-            </p>
-          </article>
-        </section>
-      </div>
+        <CodeSnippet apiBaseUrl={apiBaseUrl} />
+      </section>
+
+      <section className="catalog-grid">
+        <article className="surface feature-card official-card stack-sm">
+          <div className="official-card-top">
+            <span className="official-badge">Simulator-first</span>
+            <span className="official-role">Shared API contract</span>
+          </div>
+          <h2>Shared asset packs</h2>
+          <p className="text-muted">
+            Start with <code>parkour-v1</code> and <code>parkour-splat-v1</code>. The API chooses the simulator-specific
+            scene wiring so php-parkour and SONIC line up on the same course.
+          </p>
+        </article>
+
+        <article className="surface feature-card official-card stack-sm">
+          <div className="official-card-top">
+            <span className="official-badge">Arena</span>
+            <span className="official-role">Head to head</span>
+          </div>
+          <h2>Compare simulators directly</h2>
+          <p className="text-muted">
+            Open both simulators side by side, broadcast the same controls to each, and vote after a short hands-on
+            evaluation window.
+          </p>
+        </article>
+
+        <article className="surface feature-card official-card stack-sm">
+          <div className="official-card-top">
+            <span className="official-badge">Dashboard</span>
+            <span className="official-role">Developer access</span>
+          </div>
+          <h2>Generate and track API keys</h2>
+          <p className="text-muted">
+            Sign in with GitHub, create your own RunRobot key, and see how many simulation launch requests you have made.
+          </p>
+        </article>
+      </section>
     </main>
   );
 }

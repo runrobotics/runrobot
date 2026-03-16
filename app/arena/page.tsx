@@ -1,366 +1,288 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
-import { createSimulation, getLeaderboard, getSimulation, submitVote } from "@/lib/api";
-import { applyEloMatch, DEFAULT_ELO_K, DEFAULT_ELO_RATING } from "@/lib/elo";
-import type { AssetPackId, Leaderboard, SimulationResource, SimulatorId, VoteWinner } from "@/lib/types";
+import { AppBrand } from "@/components/app-brand";
+import type { VoteWinner } from "@/lib/types";
 
-const DEFAULT_ASSET_PACK: AssetPackId = "parkour-v1";
-const MATCHUP: [SimulatorId, SimulatorId] = ["amazon/php-parkour", "nvidia/sonic"];
-const ASSET_PACK_OPTIONS: Array<{ id: AssetPackId; label: string; description: string }> = [
-  {
-    id: "parkour-v1",
-    label: "parkour-v1",
-    description: "Shared parkour lane with the current course in both simulators.",
-  },
-  {
-    id: "parkour-splat-v1",
-    label: "parkour-splat-v1",
-    description: "The same matchup with the richer splat-backed php-parkour environment.",
-  },
-];
+type ArenaLaunchResponse = {
+  assetPack: "parkour-v1" | "parkour-splat-v1";
+  left: {
+    simulator: "amazon/php-parkour";
+    simulationId: string;
+    browserUrl: string;
+  };
+  right: {
+    simulator: "nvidia/sonic";
+    simulationId: string;
+    browserUrl: string;
+    controlUrl: string | null;
+  };
+};
 
-async function waitForReady(simulation: SimulationResource, token: string) {
-  if (simulation.status === "ready") {
-    return simulation;
-  }
-
-  let current = simulation;
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    await new Promise((resolve) => window.setTimeout(resolve, 1500));
-    const next = await getSimulation(current.id, token);
-    current = next.simulation;
-    if (current.status === "ready" || current.status === "failed") {
-      break;
-    }
-  }
-
-  return current;
-}
+type ControlAction = "reset" | "forward-press" | "forward-release" | "left-press" | "left-release" | "right-press" | "right-release" | "stop";
 
 export default function ArenaPage() {
-  const [token, setToken] = useState("");
-  const [assetPack, setAssetPack] = useState<AssetPackId>(DEFAULT_ASSET_PACK);
-  const [leftSimulation, setLeftSimulation] = useState<SimulationResource | null>(null);
-  const [rightSimulation, setRightSimulation] = useState<SimulationResource | null>(null);
-  const [leaderboard, setLeaderboard] = useState<Leaderboard | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [status, setStatus] = useState("Paste an API token and launch both simulators on the same asset pack.");
-  const [error, setError] = useState<string | null>(null);
-  const [lastVote, setLastVote] = useState<VoteWinner | null>(null);
-  const tokenInputRef = useRef<HTMLInputElement | null>(null);
-  const assetSelectRef = useRef<HTMLSelectElement | null>(null);
-  const launchButtonRef = useRef<HTMLButtonElement | null>(null);
-  const voteLeftRef = useRef<HTMLButtonElement | null>(null);
-  const voteTieRef = useRef<HTMLButtonElement | null>(null);
-  const voteRightRef = useRef<HTMLButtonElement | null>(null);
+  const [matchup, setMatchup] = useState<ArenaLaunchResponse | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [voteUnlocked, setVoteUnlocked] = useState(false);
+  const [activeVote, setActiveVote] = useState<VoteWinner | null>(null);
+  const [voting, setVoting] = useState(false);
+  const [controlBusy, setControlBusy] = useState(false);
+  const phpFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const launchStartedRef = useRef(false);
 
   useEffect(() => {
-    const cached = window.localStorage.getItem("runrobot.apiToken");
-    if (cached) {
-      setToken(cached);
-      if (tokenInputRef.current) {
-        tokenInputRef.current.value = cached;
+    if (launchStartedRef.current) {
+      return;
+    }
+    launchStartedRef.current = true;
+
+    void (async () => {
+      try {
+        const response = await fetch("/api/arena/launch", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ assetPack: "parkour-v1" }),
+        });
+        const payload = await response.json();
+        if (!response.ok) {
+          throw new Error(typeof payload.error === "string" ? payload.error : "Unable to launch the arena matchup.");
+        }
+        setMatchup(payload as ArenaLaunchResponse);
+      } catch (launchError) {
+        setErrorMessage(launchError instanceof Error ? launchError.message : "Unable to launch the arena matchup.");
       }
-    }
+    })();
   }, []);
 
   useEffect(() => {
-    const input = tokenInputRef.current;
-    if (!input) {
+    if (!matchup) {
+      setVoteUnlocked(false);
       return;
     }
 
-    const syncToken = () => setToken(input.value);
-    input.addEventListener("input", syncToken);
-    input.addEventListener("change", syncToken);
+    setVoteUnlocked(false);
+    const timer = window.setTimeout(() => setVoteUnlocked(true), 10_000);
+    return () => window.clearTimeout(timer);
+  }, [matchup]);
+
+  useEffect(() => {
+    if (!matchup) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void handleControl("reset");
+    }, 1500);
+
+    return () => window.clearTimeout(timer);
+  }, [matchup]);
+
+  useEffect(() => {
+    if (!matchup) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+      if (event.target instanceof HTMLElement) {
+        const tag = event.target.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+          return;
+        }
+      }
+
+      if (event.key === "w" || event.key === "W") {
+        void handleControl("forward-press");
+        event.preventDefault();
+      } else if (event.key === "a" || event.key === "A") {
+        void handleControl("left-press");
+        event.preventDefault();
+      } else if (event.key === "d" || event.key === "D") {
+        void handleControl("right-press");
+        event.preventDefault();
+      } else if (event.key === "Backspace") {
+        void handleControl("reset");
+        event.preventDefault();
+      } else if (event.key === "r" || event.key === "R") {
+        void handleControl("stop");
+        event.preventDefault();
+      }
+    };
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === "w" || event.key === "W") {
+        void handleControl("forward-release");
+        event.preventDefault();
+      } else if (event.key === "a" || event.key === "A") {
+        void handleControl("left-release");
+        event.preventDefault();
+      } else if (event.key === "d" || event.key === "D") {
+        void handleControl("right-release");
+        event.preventDefault();
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("keyup", onKeyUp);
     return () => {
-      input.removeEventListener("input", syncToken);
-      input.removeEventListener("change", syncToken);
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keyup", onKeyUp);
     };
-  }, []);
+  }, [matchup, controlBusy]);
 
-  useEffect(() => {
-    const select = assetSelectRef.current;
-    if (!select) {
+  function postPhpControl(message: Record<string, unknown>) {
+    const frame = phpFrameRef.current;
+    if (!frame?.contentWindow || !matchup) {
       return;
     }
 
-    const syncAssetPack = () => setAssetPack(select.value as AssetPackId);
-    select.addEventListener("input", syncAssetPack);
-    select.addEventListener("change", syncAssetPack);
-    return () => {
-      select.removeEventListener("input", syncAssetPack);
-      select.removeEventListener("change", syncAssetPack);
-    };
-  }, []);
+    const targetOrigin = new URL(matchup.left.browserUrl).origin;
+    frame.contentWindow.postMessage({ type: "runrobot-control", ...message }, targetOrigin);
+  }
 
-  useEffect(() => {
-    void getLeaderboard(assetPack)
-      .then((response) => setLeaderboard(response.leaderboard))
-      .catch(() => setLeaderboard(null));
-  }, [assetPack]);
-
-  const projected = useMemo(() => {
-    const leftRating = leaderboard?.entries.find((entry) => entry.simulator === MATCHUP[0])?.rating ?? DEFAULT_ELO_RATING;
-    const rightRating = leaderboard?.entries.find((entry) => entry.simulator === MATCHUP[1])?.rating ?? DEFAULT_ELO_RATING;
-    return {
-      leftWins: applyEloMatch(leftRating, rightRating, "left", DEFAULT_ELO_K),
-      rightWins: applyEloMatch(leftRating, rightRating, "right", DEFAULT_ELO_K),
-      tie: applyEloMatch(leftRating, rightRating, "tie", DEFAULT_ELO_K),
-    };
-  }, [leaderboard]);
-
-  const launch = useCallback(async () => {
-    const currentToken = tokenInputRef.current?.value.trim() ?? token.trim();
-    const currentAssetPack = (assetSelectRef.current?.value as AssetPackId | undefined) ?? assetPack;
-
-    if (!currentToken) {
-      setError("An API token is required to launch simulator sessions.");
+  async function sendSonicControl(action: ControlAction) {
+    if (!matchup?.right.controlUrl) {
       return;
     }
 
-    setLoading(true);
-    setError(null);
-    setLastVote(null);
-    setLeftSimulation(null);
-    setRightSimulation(null);
-    setStatus(`Creating php-parkour and SONIC sessions for ${currentAssetPack}...`);
-    window.localStorage.setItem("runrobot.apiToken", currentToken);
+    await fetch("/api/arena/control", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        controlUrl: matchup.right.controlUrl,
+        action,
+      }),
+    });
+  }
+
+  async function handleControl(action: ControlAction) {
+    if (!matchup || controlBusy) {
+      return;
+    }
+
+    setControlBusy(true);
+    setErrorMessage(null);
 
     try {
-      const [leftCreated, rightCreated] = await Promise.allSettled([
-        createSimulation(
-          {
-            simulator: MATCHUP[0],
-            robot: "unitree/g1",
-            assets: currentAssetPack,
-            target: "browser",
-            startup: "ready",
-          },
-          currentToken,
-        ),
-        createSimulation(
-          {
-            simulator: MATCHUP[1],
-            robot: "unitree/g1",
-            assets: currentAssetPack,
-            target: "browser",
-            startup: "ready",
-          },
-          currentToken,
-        ),
-      ]);
-
-      const failures: string[] = [];
-      let leftReady: SimulationResource | null = null;
-      let rightReady: SimulationResource | null = null;
-
-      if (leftCreated.status === "fulfilled") {
-        leftReady = await waitForReady(leftCreated.value.simulation, currentToken);
-      } else {
-        failures.push(`php-parkour: ${leftCreated.reason instanceof Error ? leftCreated.reason.message : "launch failed"}`);
+      if (action === "reset") {
+        postPhpControl({ action: "reset" });
+      } else if (action === "forward-press") {
+        postPhpControl({ action: "keydown", key: "w", code: "KeyW" });
+      } else if (action === "forward-release") {
+        postPhpControl({ action: "keyup", key: "w", code: "KeyW" });
+      } else if (action === "left-press") {
+        postPhpControl({ action: "keydown", key: "a", code: "KeyA" });
+      } else if (action === "left-release") {
+        postPhpControl({ action: "keyup", key: "a", code: "KeyA" });
+      } else if (action === "right-press") {
+        postPhpControl({ action: "keydown", key: "d", code: "KeyD" });
+      } else if (action === "right-release") {
+        postPhpControl({ action: "keyup", key: "d", code: "KeyD" });
+      } else if (action === "stop") {
+        postPhpControl({ action: "keyup", key: "w", code: "KeyW" });
+        postPhpControl({ action: "keyup", key: "a", code: "KeyA" });
+        postPhpControl({ action: "keyup", key: "d", code: "KeyD" });
       }
 
-      if (rightCreated.status === "fulfilled") {
-        rightReady = await waitForReady(rightCreated.value.simulation, currentToken);
-      } else {
-        failures.push(`SONIC: ${rightCreated.reason instanceof Error ? rightCreated.reason.message : "launch failed"}`);
-      }
-
-      setLeftSimulation(leftReady);
-      setRightSimulation(rightReady);
-
-      if (leftReady && rightReady) {
-        setStatus("Both simulators are live. Compare behavior and cast a vote.");
-      } else if (leftReady || rightReady) {
-        setStatus("One simulator is live. The other failed to launch.");
-      } else {
-        setStatus("Neither simulator launched successfully.");
-      }
-
-      if (failures.length) {
-        setError(failures.join(" | "));
-      }
-    } catch (launchError) {
-      setError(launchError instanceof Error ? launchError.message : "Failed to launch one or more simulator sessions.");
-      setStatus("Launch failed before either simulator became ready.");
+      await sendSonicControl(action);
+    } catch (controlError) {
+      setErrorMessage(controlError instanceof Error ? controlError.message : "Unable to send controls right now.");
     } finally {
-      setLoading(false);
+      window.setTimeout(() => setControlBusy(false), 80);
     }
-  }, [assetPack, token]);
+  }
 
-  useEffect(() => {
-    const button = launchButtonRef.current;
-    if (!button) {
+  async function submitVote(winner: VoteWinner) {
+    if (!matchup || !voteUnlocked || voting) {
       return;
     }
 
-    const handleLaunch = (event: Event) => {
-      event.preventDefault();
-      void launch();
-    };
+    setVoting(true);
+    setErrorMessage(null);
 
-    button.addEventListener("click", handleLaunch);
-    return () => {
-      button.removeEventListener("click", handleLaunch);
-    };
-  }, [launch]);
-
-  const vote = useCallback(async (winner: VoteWinner) => {
-    if (!leftSimulation || !rightSimulation) {
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
     try {
-      const response = await submitVote({
-        asset_pack: assetPack,
-        left: { simulator: leftSimulation.simulator, simulation_id: leftSimulation.id },
-        right: { simulator: rightSimulation.simulator, simulation_id: rightSimulation.id },
-        winner,
-      }, token.trim() || undefined);
-      setLeaderboard(response.leaderboard);
-      setLastVote(winner);
-      setStatus("Vote recorded. The leaderboard now reflects the updated head-to-head result.");
-    } catch (voteError) {
-      setError(voteError instanceof Error ? voteError.message : "Unable to submit vote.");
-    } finally {
-      setLoading(false);
-    }
-  }, [assetPack, leftSimulation, rightSimulation, token]);
-
-  useEffect(() => {
-    const handlers: Array<[HTMLButtonElement | null, VoteWinner]> = [
-      [voteLeftRef.current, "left"],
-      [voteTieRef.current, "tie"],
-      [voteRightRef.current, "right"],
-    ];
-
-    const cleanups = handlers
-      .filter((entry): entry is [HTMLButtonElement, VoteWinner] => Boolean(entry[0]))
-      .map(([button, winner]) => {
-        const handleVote = (event: Event) => {
-          event.preventDefault();
-          void vote(winner);
-        };
-        button.addEventListener("click", handleVote);
-        return () => button.removeEventListener("click", handleVote);
+      const response = await fetch("/api/arena/vote", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          asset_pack: matchup.assetPack,
+          left: { simulator: matchup.left.simulator, simulation_id: matchup.left.simulationId },
+          right: { simulator: matchup.right.simulator, simulation_id: matchup.right.simulationId },
+          winner,
+        }),
       });
-
-    return () => {
-      cleanups.forEach((cleanup) => cleanup());
-    };
-  }, [vote]);
-
-  const assetPackMeta = ASSET_PACK_OPTIONS.find((entry) => entry.id === assetPack) ?? ASSET_PACK_OPTIONS[0];
+      const payload = await response.json();
+      if (!response.ok) {
+        throw new Error(typeof payload.error === "string" ? payload.error : "Unable to record the vote.");
+      }
+      setActiveVote(winner);
+    } catch (voteError) {
+      setErrorMessage(voteError instanceof Error ? voteError.message : "Unable to record the vote.");
+    } finally {
+      setVoting(false);
+    }
+  }
 
   return (
-    <main>
-      <div className="shell">
-        <header className="topbar">
-          <div className="brand">runrobot</div>
-          <nav className="navlinks">
-            <a href="/">Home</a>
-            <a href="/leaderboard">Leaderboard</a>
+    <main className="stack-xl arena-page-minimal">
+      <header className="site-header arena-header-minimal">
+        <AppBrand subtitle="Arena" />
+        <div className="header-actions">
+          <nav className="site-nav" aria-label="Primary">
+            <Link href="/">Home</Link>
+            <Link href="/leaderboard">Leaderboard</Link>
+            <Link href="/dashboard">Dashboard</Link>
           </nav>
-        </header>
+        </div>
+      </header>
 
-        <section className="dual-grid">
-          <aside className="panel">
-            <h2 className="section-title">Arena</h2>
-            <p>{assetPackMeta.description}</p>
-            <div className="inputs">
-              <label>
-                <div className="label">RunRobot API token</div>
-                <input
-                  className="input"
-                  ref={tokenInputRef}
-                  onChange={(event) => setToken(event.target.value)}
-                  placeholder="Paste your bearer token"
-                  type="password"
-                  value={token}
-                />
-              </label>
-              <label>
-                <div className="label">Asset pack</div>
-                <select className="select" onChange={(event) => setAssetPack(event.target.value as AssetPackId)} ref={assetSelectRef} value={assetPack}>
-                  {ASSET_PACK_OPTIONS.map((option) => (
-                    <option key={option.id} value={option.id}>{option.label}</option>
-                  ))}
-                </select>
-              </label>
-              <button className="launch-button" disabled={loading} ref={launchButtonRef} type="button">
-                {loading ? "Working..." : "Launch matchup"}
-              </button>
-              <div className="status-line">{status}</div>
-              {error ? <div className="error-text">{error}</div> : null}
-            </div>
-          </aside>
+      <section className="arena-stage-clean">
+        <div className="arena-screen-card">
+          {matchup ? (
+            <iframe ref={phpFrameRef} className="sim-iframe" src={matchup.left.browserUrl} title="RunRobot MJLab" allow="autoplay; fullscreen" />
+          ) : (
+            <div className="arena-blank" />
+          )}
+        </div>
+        <div className="arena-screen-card">
+          {matchup ? (
+            <iframe className="sim-iframe" src={matchup.right.browserUrl} title="SONIC Planner Controls" allow="autoplay; fullscreen" />
+          ) : (
+            <div className="arena-blank" />
+          )}
+        </div>
+      </section>
 
-          <section className="split-view">
-            <article className="iframe-card">
-              <h3>amazon/php-parkour</h3>
-              <p>MJLab browser runtime on the selected shared asset pack.</p>
-              <div className="iframe-shell">
-                {leftSimulation?.browser_url ? (
-                  <iframe className="sim-iframe" src={leftSimulation.browser_url} title="php-parkour" />
-                ) : (
-                  <div className="placeholder">Launch the arena to load php-parkour.</div>
-                )}
-              </div>
-            </article>
-
-            <article className="iframe-card">
-              <h3>nvidia/sonic</h3>
-              <p>Planner-mode SONIC session, primed and ready for forward input.</p>
-              <div className="iframe-shell">
-                {rightSimulation?.browser_url ? (
-                  <iframe className="sim-iframe" src={rightSimulation.browser_url} title="SONIC" />
-                ) : (
-                  <div className="placeholder">Launch the arena to load SONIC.</div>
-                )}
-              </div>
-            </article>
-          </section>
+      {errorMessage ? (
+        <section className="surface feature-card stack-sm">
+          <p className="text-error">{errorMessage}</p>
         </section>
+      ) : null}
 
-        <section className="grid-3" style={{ paddingTop: 0 }}>
-          <article className="vote-card">
-            <h2 className="section-title">Cast vote</h2>
-            <p>Choose the better run for this asset pack. Ties are supported.</p>
-            <div className="vote-actions">
-              <button className={lastVote === "left" ? "vote-button vote-button-active" : "vote-button"} ref={voteLeftRef} type="button">
-                php-parkour wins
-              </button>
-              <button className={lastVote === "tie" ? "vote-button vote-button-active" : "vote-button"} ref={voteTieRef} type="button">
-                Tie
-              </button>
-              <button className={lastVote === "right" ? "vote-button vote-button-active" : "vote-button"} ref={voteRightRef} type="button">
-                SONIC wins
-              </button>
-            </div>
-          </article>
-
-          <article className="feature-card">
-            <h3>Projected next ratings</h3>
-            <p>Current public ELO uses K={DEFAULT_ELO_K}. These are the resulting ratings if the next vote lands in each bucket.</p>
-            <p className="table-meta">php-parkour win: {projected.leftWins.left} / {projected.leftWins.right}</p>
-            <p className="table-meta">Tie: {projected.tie.left} / {projected.tie.right}</p>
-            <p className="table-meta">SONIC win: {projected.rightWins.left} / {projected.rightWins.right}</p>
-          </article>
-
-          <article className="feature-card">
-            <h3>Current leader</h3>
-            <p>
-              {leaderboard?.winner ? `${leaderboard.winner} leads ${leaderboard.asset_pack}.` : "The matchup is tied or has no votes yet."}
-            </p>
-            <p className="table-meta">Leaderboard updates after every submitted vote.</p>
-          </article>
+      {voteUnlocked && matchup ? (
+        <section className="surface feature-card stack-md arena-vote-card-minimal">
+          <div className="stack-xs vote-card-heading">
+            <span className="eyebrow">Arena vote</span>
+            <h2>Pick the Winner!</h2>
+          </div>
+          <div className="vote-actions centered-actions">
+            <button className={`button button-secondary ${activeVote === "left" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("left")}>php-parkour</button>
+            <button className={`button button-secondary ${activeVote === "tie" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("tie")}>Tie</button>
+            <button className={`button button-secondary ${activeVote === "right" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("right")}>SONIC</button>
+          </div>
         </section>
-      </div>
+      ) : null}
     </main>
   );
 }
