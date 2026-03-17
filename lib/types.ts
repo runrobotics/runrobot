@@ -4,6 +4,18 @@ export type AssetPackId = "parkour-v1" | "parkour-splat-v1";
 export type SimulationStartup = "ready";
 export type SimulationStatus = "starting" | "ready" | "failed";
 export type VoteWinner = "left" | "right" | "tie";
+export type MatchupSide = "left" | "right";
+export type MatchupControlAction =
+  | "reset"
+  | "forward-press"
+  | "forward-release"
+  | "backward-press"
+  | "backward-release"
+  | "left-press"
+  | "left-release"
+  | "right-press"
+  | "right-release"
+  | "stop";
 
 export type SimulationCatalog = {
   defaults: {
@@ -57,6 +69,48 @@ export type SimulationResource = {
   expires_at: string | null;
 };
 
+export type CreateMatchupRequest = {
+  asset_pack: AssetPackId;
+  robot: RobotId;
+  startup: SimulationStartup;
+};
+
+export type MatchupParticipant = {
+  side: MatchupSide;
+  simulator: SimulatorId;
+  simulation_id: string;
+  browser_url: string | null;
+  supported_actions: MatchupControlAction[];
+};
+
+export type MatchupResource = {
+  id: string;
+  status: SimulationStatus;
+  asset_pack: AssetPackId;
+  robot: RobotId;
+  startup: SimulationStartup;
+  vote_unlock_at: string | null;
+  expires_at: string | null;
+  left: MatchupParticipant;
+  right: MatchupParticipant;
+};
+
+export type CreateMatchupControlRequest = {
+  side: MatchupSide;
+  action: MatchupControlAction;
+};
+
+export type MatchupControlDispatch = {
+  side: MatchupSide;
+  transport: "browser-postmessage" | "api";
+  payload: Record<string, unknown>;
+};
+
+export type MatchupControlResponse = {
+  ok: true;
+  dispatches: MatchupControlDispatch[];
+};
+
 export type LeaderboardEntry = {
   simulator: SimulatorId;
   rating: number;
@@ -64,12 +118,17 @@ export type LeaderboardEntry = {
   losses: number;
   ties: number;
   votes: number;
+  counted_votes: number;
+  confidence_low: number | null;
+  confidence_high: number | null;
+  provisional: boolean;
 };
 
 export type Leaderboard = {
   asset_pack: AssetPackId;
   updated_at: string | null;
   winner: SimulatorId | null;
+  methodology_version: string;
   entries: LeaderboardEntry[];
 };
 

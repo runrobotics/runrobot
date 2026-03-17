@@ -1,87 +1,38 @@
 import { NextResponse } from "next/server";
 
-type ControlAction = "reset" | "forward-ready" | "forward-press" | "forward-release" | "backward-ready" | "backward-press" | "backward-release" | "left-press" | "left-release" | "right-press" | "right-release" | "stop";
+import { getApiBaseUrl, getArenaApiToken } from "@/lib/site";
 
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+export async function POST(request: Request) {
+  const token = getArenaApiToken();
+  if (!token) {
+    return NextResponse.json({ error: "RUNROBOT_ARENA_API_TOKEN is not configured." }, { status: 500 });
+  }
 
-async function sendKey(controlUrl: string, key: string, target: "deploy" | "viewer") {
-  const response = await fetch(controlUrl, {
+  const body = await request.json().catch(() => ({}));
+  const matchupId = typeof body.matchupId === "string" ? body.matchupId : null;
+  if (!matchupId) {
+    return NextResponse.json({ error: "matchupId is required." }, { status: 400 });
+  }
+
+  const response = await fetch(`${getApiBaseUrl()}/matchups/${encodeURIComponent(matchupId)}/control`, {
     method: "POST",
     headers: {
+      Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
     },
-    body: JSON.stringify({ key, target }),
+    body: JSON.stringify({
+      side: body.side,
+      action: body.action,
+    }),
     cache: "no-store",
   });
 
+  const text = await response.text();
+  const payload = text ? JSON.parse(text) : {};
   if (!response.ok) {
-    throw new Error(await response.text());
-  }
-}
-
-export async function POST(request: Request) {
-  const body = await request.json().catch(() => ({}));
-  const controlUrl = typeof body.controlUrl === "string" ? body.controlUrl : null;
-  const action = body.action as ControlAction | undefined;
-
-  if (!controlUrl || !action) {
-    return NextResponse.json({ error: "controlUrl and action are required." }, { status: 400 });
+    const message = typeof payload?.error?.message === "string" ? payload.error.message : "Unable to send matchup control.";
+    return NextResponse.json({ error: message }, { status: response.status });
   }
 
-  try {
-    switch (action) {
-      case "reset":
-        await sendKey(controlUrl, "Backspace", "viewer");
-        break;
-      case "forward-ready":
-        await sendKey(controlUrl, "]", "deploy");
-        await sleep(1200);
-        await sendKey(controlUrl, "9", "viewer");
-        await sleep(1800);
-        await sendKey(controlUrl, "Enter", "deploy");
-        await sleep(900);
-        await sendKey(controlUrl, "2", "deploy");
-        await sleep(500);
-        await sendKey(controlUrl, "W", "deploy");
-        break;
-      case "backward-ready":
-        await sendKey(controlUrl, "]", "deploy");
-        await sleep(1200);
-        await sendKey(controlUrl, "9", "viewer");
-        await sleep(1800);
-        await sendKey(controlUrl, "Enter", "deploy");
-        await sleep(900);
-        await sendKey(controlUrl, "2", "deploy");
-        await sleep(500);
-        await sendKey(controlUrl, "S", "deploy");
-        break;
-      case "forward-press":
-        await sendKey(controlUrl, "W", "deploy");
-        break;
-      case "backward-press":
-        await sendKey(controlUrl, "S", "deploy");
-        break;
-      case "forward-release":
-      case "backward-release":
-      case "left-release":
-      case "right-release":
-      case "stop":
-        await sendKey(controlUrl, "R", "deploy");
-        break;
-      case "left-press":
-        await sendKey(controlUrl, "A", "deploy");
-        break;
-      case "right-press":
-        await sendKey(controlUrl, "D", "deploy");
-        break;
-      default:
-        break;
-    }
-
-    return NextResponse.json({ ok: true });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Unable to send SONIC control." }, { status: 502 });
-  }
+  return NextResponse.json(payload);
 }

@@ -4,39 +4,50 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { AppBrand } from "@/components/app-brand";
-import type { VoteWinner } from "@/lib/types";
+import type {
+  MatchupControlAction,
+  MatchupControlDispatch,
+  MatchupResource,
+  MatchupSide,
+  VoteWinner,
+} from "@/lib/types";
 
-type ArenaLaunchResponse = {
-  assetPack: "parkour-v1" | "parkour-splat-v1";
-  left: {
-    simulator: "amazon/php-parkour";
-    simulationId: string;
-    browserUrl: string;
-  };
-  right: {
-    simulator: "nvidia/sonic";
-    simulationId: string;
-    browserUrl: string;
-    controlUrl: string | null;
-    walkReady?: boolean;
-  };
+type OverlayDirection = "forward" | "backward" | "left" | "right";
+
+type MatchupEnvelope = {
+  matchup: MatchupResource;
 };
 
-type ControlAction = "reset" | "forward-ready" | "forward-press" | "forward-release" | "backward-ready" | "backward-press" | "backward-release" | "left-press" | "left-release" | "right-press" | "right-release" | "stop";
-type OverlayDirection = "forward" | "backward" | "left" | "right";
-type OverlayTarget = "left" | "right";
+type MatchupControlEnvelope = {
+  ok: true;
+  dispatches: MatchupControlDispatch[];
+};
+
+function toErrorMessage(payload: unknown, fallback: string) {
+  if (payload && typeof payload === "object" && "error" in payload) {
+    const error = (payload as { error?: unknown }).error;
+    if (typeof error === "string") {
+      return error;
+    }
+    if (error && typeof error === "object" && "message" in error) {
+      return String((error as { message: unknown }).message);
+    }
+  }
+
+  return fallback;
+}
 
 export default function ArenaPage() {
-  const [matchup, setMatchup] = useState<ArenaLaunchResponse | null>(null);
+  const [matchup, setMatchup] = useState<MatchupResource | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [launchElapsedMs, setLaunchElapsedMs] = useState(0);
   const [voteUnlocked, setVoteUnlocked] = useState(false);
   const [activeVote, setActiveVote] = useState<VoteWinner | null>(null);
   const [voting, setVoting] = useState(false);
   const [controlBusy, setControlBusy] = useState(false);
   const [controlsReady, setControlsReady] = useState(false);
-  const [sonicSetupCompleted, setSonicSetupCompleted] = useState(false);
-  const phpFrameRef = useRef<HTMLIFrameElement | null>(null);
-  const pageRef = useRef<HTMLElement | null>(null);
+  const leftFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const rightFrameRef = useRef<HTMLIFrameElement | null>(null);
   const launchStartedRef = useRef(false);
   const holdIntervalsRef = useRef<Map<string, number>>(new Map());
 
@@ -55,16 +66,40 @@ export default function ArenaPage() {
           },
           body: JSON.stringify({ assetPack: "parkour-v1" }),
         });
-        const payload = await response.json();
+        const payload = (await response.json()) as MatchupEnvelope | { error?: unknown };
         if (!response.ok) {
-          throw new Error(typeof payload.error === "string" ? payload.error : "Unable to launch the arena matchup.");
+          throw new Error(toErrorMessage(payload, "Unable to launch the arena matchup."));
         }
-        setMatchup(payload as ArenaLaunchResponse);
+        if (!("matchup" in payload)) {
+          throw new Error("Arena launch response did not include a matchup.");
+        }
+        setMatchup(payload.matchup);
       } catch (launchError) {
         setErrorMessage(launchError instanceof Error ? launchError.message : "Unable to launch the arena matchup.");
       }
     })();
   }, []);
+
+  const isLaunching = !matchup && !errorMessage;
+  const loadingCopy =
+    typeof window !== "undefined" && ["127.0.0.1", "localhost"].includes(window.location.hostname)
+      ? "Local dev can take 1–2 minutes on the first matchup while Next compiles and SONIC warms on AWS A10G."
+      : "The arena usually takes about 15–18 seconds to warm both panes.";
+
+  useEffect(() => {
+    if (!isLaunching) {
+      setLaunchElapsedMs(0);
+      return;
+    }
+
+    const startedAt = Date.now();
+    setLaunchElapsedMs(0);
+    const timer = window.setInterval(() => {
+      setLaunchElapsedMs(Date.now() - startedAt);
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [isLaunching]);
 
   useEffect(() => {
     if (!matchup) {
@@ -79,117 +114,40 @@ export default function ArenaPage() {
   }, [matchup]);
 
   useEffect(() => {
-    setControlsReady(false);
-    setSonicSetupCompleted(Boolean(matchup?.right.walkReady));
-  }, [matchup]);
-
-  useEffect(() => {
     if (!matchup) {
+      setControlsReady(false);
       return;
     }
 
-    const timer = window.setTimeout(() => {
-      setControlsReady(true);
-      pageRef.current?.focus();
-    }, 2500);
-
+    setControlsReady(false);
+    const timer = window.setTimeout(() => setControlsReady(true), 2500);
     return () => window.clearTimeout(timer);
   }, [matchup]);
 
   useEffect(() => {
-    const armKeyboard = () => {
-      pageRef.current?.focus();
-    };
-
-    document.addEventListener("pointerdown", armKeyboard, true);
     return () => {
-      document.removeEventListener("pointerdown", armKeyboard, true);
+      for (const interval of holdIntervalsRef.current.values()) {
+        window.clearInterval(interval);
+      }
+      holdIntervalsRef.current.clear();
     };
   }, []);
 
-  useEffect(() => {
-    if (!matchup) {
+  function dispatchToFrame(dispatch: MatchupControlDispatch) {
+    if (dispatch.transport !== "browser-postmessage" || !matchup) {
       return;
     }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      if (event.target instanceof HTMLElement) {
-        const tag = event.target.tagName;
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
-          return;
-        }
-      }
-
-      if (event.key === "w" || event.key === "W") {
-        void handleControl("forward-press");
-        event.preventDefault();
-      } else if (event.key === "a" || event.key === "A") {
-        void handleControl("left-press");
-        event.preventDefault();
-      } else if (event.key === "d" || event.key === "D") {
-        void handleControl("right-press");
-        event.preventDefault();
-      } else if (event.key === "Backspace") {
-        void handleControl("reset");
-        event.preventDefault();
-      } else if (event.key === "r" || event.key === "R") {
-        void handleControl("stop");
-        event.preventDefault();
-      }
-    };
-
-    const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key === "w" || event.key === "W") {
-        void handleControl("forward-release");
-        event.preventDefault();
-      } else if (event.key === "a" || event.key === "A") {
-        void handleControl("left-release");
-        event.preventDefault();
-      } else if (event.key === "d" || event.key === "D") {
-        void handleControl("right-release");
-        event.preventDefault();
-      }
-    };
-
-    document.addEventListener("keydown", onKeyDown, true);
-    document.addEventListener("keyup", onKeyUp, true);
-    return () => {
-      document.removeEventListener("keydown", onKeyDown, true);
-      document.removeEventListener("keyup", onKeyUp, true);
-    };
-  }, [matchup, controlBusy, controlsReady, sonicSetupCompleted]);
-
-  function postPhpControl(message: Record<string, unknown>) {
-    const frame = phpFrameRef.current;
-    if (!frame?.contentWindow || !matchup) {
+    const participant = dispatch.side === "left" ? matchup.left : matchup.right;
+    const frame = dispatch.side === "left" ? leftFrameRef.current : rightFrameRef.current;
+    if (!frame?.contentWindow || !participant.browser_url) {
       return;
     }
 
-    const targetOrigin = new URL(matchup.left.browserUrl).origin;
-    frame.contentWindow.postMessage({ type: "runrobot-control", ...message }, targetOrigin);
+    frame.contentWindow.postMessage(dispatch.payload, new URL(participant.browser_url).origin);
   }
 
-  async function sendSonicControl(action: ControlAction) {
-    if (!matchup?.right.controlUrl) {
-      return;
-    }
-
-    await fetch("/api/arena/control", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        controlUrl: matchup.right.controlUrl,
-        action,
-      }),
-    });
-  }
-
-  async function handleControl(action: ControlAction, target: OverlayTarget | "both" = "both") {
+  async function handleControl(action: MatchupControlAction, side: MatchupSide) {
     if (!matchup || controlBusy || !controlsReady) {
       return;
     }
@@ -198,40 +156,24 @@ export default function ArenaPage() {
     setErrorMessage(null);
 
     try {
-      if (target !== "right" && action === "reset") {
-        postPhpControl({ action: "reset" });
-      } else if (target !== "right" && action === "forward-press") {
-        postPhpControl({ action: "keydown", key: "w", code: "KeyW" });
-      } else if (target !== "right" && action === "forward-release") {
-        postPhpControl({ action: "keyup", key: "w", code: "KeyW" });
-      } else if (target !== "right" && action === "left-press") {
-        postPhpControl({ action: "keydown", key: "a", code: "KeyA" });
-      } else if (target !== "right" && action === "left-release") {
-        postPhpControl({ action: "keyup", key: "a", code: "KeyA" });
-      } else if (target !== "right" && action === "right-press") {
-        postPhpControl({ action: "keydown", key: "d", code: "KeyD" });
-      } else if (target !== "right" && action === "right-release") {
-        postPhpControl({ action: "keyup", key: "d", code: "KeyD" });
-      } else if (target !== "right" && action === "stop") {
-        postPhpControl({ action: "keyup", key: "w", code: "KeyW" });
-        postPhpControl({ action: "keyup", key: "a", code: "KeyA" });
-        postPhpControl({ action: "keyup", key: "d", code: "KeyD" });
+      const response = await fetch("/api/arena/control", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ matchupId: matchup.id, side, action }),
+      });
+      const payload = (await response.json()) as MatchupControlEnvelope | { error?: unknown };
+      if (!response.ok) {
+        throw new Error(toErrorMessage(payload, "Unable to send controls right now."));
       }
 
-      if (target !== "left") {
-        const sonicAction =
-          action === "forward-press" && !sonicSetupCompleted
-            ? "forward-ready"
-            : action === "backward-press" && !sonicSetupCompleted
-              ? "backward-ready"
-              : action;
-        await sendSonicControl(sonicAction);
-        if (action === "reset") {
-          setSonicSetupCompleted(false);
-        }
-        if (sonicAction === "forward-ready" || sonicAction === "backward-ready") {
-          setSonicSetupCompleted(true);
-        }
+      if (!("dispatches" in payload)) {
+        throw new Error("Arena control response did not include dispatches.");
+      }
+
+      for (const dispatch of payload.dispatches ?? []) {
+        dispatchToFrame(dispatch);
       }
     } catch (controlError) {
       setErrorMessage(controlError instanceof Error ? controlError.message : "Unable to send controls right now.");
@@ -255,15 +197,15 @@ export default function ArenaPage() {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          asset_pack: matchup.assetPack,
-          left: { simulator: matchup.left.simulator, simulation_id: matchup.left.simulationId },
-          right: { simulator: matchup.right.simulator, simulation_id: matchup.right.simulationId },
+          asset_pack: matchup.asset_pack,
+          left: { simulator: matchup.left.simulator, simulation_id: matchup.left.simulation_id },
+          right: { simulator: matchup.right.simulator, simulation_id: matchup.right.simulation_id },
           winner,
         }),
       });
-      const payload = await response.json();
+      const payload = (await response.json()) as { error?: unknown };
       if (!response.ok) {
-        throw new Error(typeof payload.error === "string" ? payload.error : "Unable to record the vote.");
+        throw new Error(toErrorMessage(payload, "Unable to record the vote."));
       }
       setActiveVote(winner);
     } catch (voteError) {
@@ -273,161 +215,197 @@ export default function ArenaPage() {
     }
   }
 
-  function directionToPressAction(direction: OverlayDirection): ControlAction {
+  function directionToPressAction(direction: OverlayDirection): MatchupControlAction {
     if (direction === "forward") return "forward-press";
     if (direction === "backward") return "backward-press";
     if (direction === "left") return "left-press";
     return "right-press";
   }
 
-  function directionToReleaseAction(direction: OverlayDirection): ControlAction {
+  function directionToReleaseAction(direction: OverlayDirection): MatchupControlAction {
     if (direction === "forward") return "forward-release";
     if (direction === "backward") return "backward-release";
     if (direction === "left") return "left-release";
     return "right-release";
   }
 
-  function startOverlayHold(direction: OverlayDirection, target: OverlayTarget) {
-    const key = `hold:${target}:${direction}`;
+  function startOverlayHold(direction: OverlayDirection, side: MatchupSide) {
+    const key = `hold:${side}:${direction}`;
     if (holdIntervalsRef.current.has(key)) {
       return;
     }
 
-    void handleControl(directionToPressAction(direction), target);
+    void handleControl(directionToPressAction(direction), side);
     const interval = window.setInterval(() => {
-      void handleControl(directionToPressAction(direction), target);
+      void handleControl(directionToPressAction(direction), side);
     }, 350);
     holdIntervalsRef.current.set(key, interval);
   }
 
-  function stopOverlayHold(direction: OverlayDirection, target: OverlayTarget) {
-    const key = `hold:${target}:${direction}`;
+  function stopOverlayHold(direction: OverlayDirection, side: MatchupSide) {
+    const key = `hold:${side}:${direction}`;
     const interval = holdIntervalsRef.current.get(key);
     if (interval) {
       window.clearInterval(interval);
       holdIntervalsRef.current.delete(key);
     }
-    void handleControl(directionToReleaseAction(direction), target);
+    void handleControl(directionToReleaseAction(direction), side);
   }
 
-  function renderControlPad(side: "left" | "right") {
+  function renderKey(label: string, direction: OverlayDirection, side: MatchupSide) {
+    return (
+      <button
+        type="button"
+        className="arena-key"
+        onPointerDown={(event) => { event.preventDefault(); startOverlayHold(direction, side); }}
+        onPointerUp={(event) => { event.preventDefault(); stopOverlayHold(direction, side); }}
+        onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold(direction, side); }}
+        onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold(direction, side); }}
+      >
+        {label}
+      </button>
+    );
+  }
+
+  function renderControlPad(side: MatchupSide) {
     return (
       <div className={`arena-controls-overlay arena-controls-overlay-${side}`}>
         <div className="arena-controls-row arena-controls-row-top">
           <span className="arena-key-spacer" aria-hidden="true" />
-          <button
-            type="button"
-            className="arena-key"
-            onPointerDown={(event) => { event.preventDefault(); startOverlayHold("forward", side); }}
-            onPointerUp={(event) => { event.preventDefault(); stopOverlayHold("forward", side); }}
-            onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold("forward", side); }}
-            onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold("forward", side); }}
-          >
-            W
-          </button>
+          {renderKey("W", "forward", side)}
           <span className="arena-key-spacer" aria-hidden="true" />
         </div>
         <div className="arena-controls-row">
-          {side === "left" ? (
-            <button
-              type="button"
-              className="arena-key"
-              onPointerDown={(event) => { event.preventDefault(); startOverlayHold("left", side); }}
-              onPointerUp={(event) => { event.preventDefault(); stopOverlayHold("left", side); }}
-              onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold("left", side); }}
-              onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold("left", side); }}
-            >
-              A
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="arena-key"
-              onPointerDown={(event) => { event.preventDefault(); startOverlayHold("backward", side); }}
-              onPointerUp={(event) => { event.preventDefault(); stopOverlayHold("backward", side); }}
-              onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold("backward", side); }}
-              onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold("backward", side); }}
-            >
-              S
-            </button>
-          )}
-          {side === "left" ? (
-            <span className="arena-key-spacer" aria-hidden="true" />
-          ) : (
-            <button
-              type="button"
-              className="arena-key"
-              onPointerDown={(event) => { event.preventDefault(); startOverlayHold("left", side); }}
-              onPointerUp={(event) => { event.preventDefault(); stopOverlayHold("left", side); }}
-              onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold("left", side); }}
-              onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold("left", side); }}
-            >
-              A
-            </button>
-          )}
-          <button
-            type="button"
-            className="arena-key"
-            onPointerDown={(event) => { event.preventDefault(); startOverlayHold("right", side); }}
-            onPointerUp={(event) => { event.preventDefault(); stopOverlayHold("right", side); }}
-            onPointerCancel={(event) => { event.preventDefault(); stopOverlayHold("right", side); }}
-            onPointerLeave={(event) => { if (event.buttons === 0) stopOverlayHold("right", side); }}
-          >
-            D
-          </button>
+          {renderKey("A", "left", side)}
+          {side === "left" ? <span className="arena-key-spacer" aria-hidden="true" /> : renderKey("S", "backward", side)}
+          {renderKey("D", "right", side)}
         </div>
       </div>
     );
   }
 
+  const launchSeconds = Math.floor(launchElapsedMs / 1000);
+  const launchSteps = [
+    { label: "Creating matchup", done: launchElapsedMs >= 1500 || Boolean(matchup) },
+    { label: "Loading simulators", done: launchElapsedMs >= 4500 || Boolean(matchup) },
+    { label: "Preparing browser runtime", done: launchElapsedMs >= 11_000 || Boolean(matchup) },
+    { label: "Opening browser panes", done: Boolean(matchup) },
+  ];
+
   return (
-    <main ref={pageRef} className="stack-xl arena-page-minimal" tabIndex={0}>
-      <header className="site-header arena-header-minimal">
-        <AppBrand subtitle="Arena" />
+    <main className="stack-lg arena-shell">
+      <header className="site-header">
+        <AppBrand subtitle="Robot Arena" />
         <div className="header-actions">
           <nav className="site-nav" aria-label="Primary">
             <Link href="/">Home</Link>
             <Link href="/leaderboard">Leaderboard</Link>
-            <Link href="/dashboard">Dashboard</Link>
+            <a href="https://runrobot.sh/dashboard">Dashboard</a>
           </nav>
         </div>
       </header>
 
-      <section className="arena-stage-clean">
-        <div className="arena-screen-card">
-          {renderControlPad("left")}
-          {matchup ? (
-            <iframe ref={phpFrameRef} className="sim-iframe" src={matchup.left.browserUrl} title="RunRobot MJLab" allow="autoplay; fullscreen" tabIndex={-1} />
+      {errorMessage ? <p className="arena-error">{errorMessage}</p> : null}
+
+      {isLaunching ? (
+        <section className="surface arena-loading-card stack-md" aria-live="polite">
+          <div className="stack-xs">
+            <span className="eyebrow">Launching matchup</span>
+            <h2>Preparing simulators</h2>
+            <p className="text-muted">{loadingCopy} Elapsed: {launchSeconds}s.</p>
+          </div>
+          <div className="arena-loading-list">
+            {launchSteps.map((step) => (
+              <div key={step.label} className="arena-loading-step" data-complete={step.done ? "true" : "false"}>
+                <span className="arena-loading-dot" aria-hidden="true" />
+                <span>{step.label}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <section className="arena-grid">
+        <div className="arena-pane surface">
+          {matchup?.left.browser_url ? (
+            <>
+              {renderControlPad("left")}
+              <iframe
+                ref={leftFrameRef}
+                title="Left simulator"
+                src={matchup.left.browser_url}
+                className="arena-frame"
+                loading="eager"
+                allow="autoplay; fullscreen"
+              />
+            </>
           ) : (
-            <div className="arena-blank" />
+            <div className="arena-pane-placeholder">
+              <span className="eyebrow">Left pane</span>
+              <h3>Simulator</h3>
+              <p className="text-muted">Waiting for the shared course to load.</p>
+            </div>
           )}
         </div>
-        <div className="arena-screen-card">
-          {renderControlPad("right")}
-          {matchup ? (
-            <iframe className="sim-iframe" src={matchup.right.browserUrl} title="SONIC Planner Controls" allow="autoplay; fullscreen" tabIndex={-1} />
+        <div className="arena-pane surface">
+          {matchup?.right.browser_url ? (
+            <>
+              {renderControlPad("right")}
+              <iframe
+                ref={rightFrameRef}
+                title="Right simulator"
+                src={matchup.right.browser_url}
+                className="arena-frame"
+                loading="eager"
+                allow="autoplay; fullscreen"
+              />
+            </>
           ) : (
-            <div className="arena-blank" />
+            <div className="arena-pane-placeholder">
+              <span className="eyebrow">Right pane</span>
+              <h3>Simulator</h3>
+              <p className="text-muted">Waiting for the browser runtime to come online.</p>
+            </div>
           )}
         </div>
       </section>
 
-      {errorMessage ? (
-        <section className="surface feature-card stack-sm">
-          <p className="text-error">{errorMessage}</p>
-        </section>
-      ) : null}
-
-      {voteUnlocked && matchup ? (
-        <section className="surface feature-card stack-md arena-vote-card-minimal">
-          <div className="stack-xs vote-card-heading">
-            <span className="eyebrow">Arena vote</span>
+      {matchup ? (
+        <section className="surface arena-vote-card stack-md">
+          <div className="stack-xs">
             <h2>Pick the Winner!</h2>
+            <p className="text-muted">
+              {voteUnlocked ? "Choose the better run for this course." : "Voting unlocks after 10 seconds of evaluation."}
+            </p>
           </div>
-          <div className="vote-actions centered-actions">
-            <button className={`button button-secondary ${activeVote === "left" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("left")}>php-parkour</button>
-            <button className={`button button-secondary ${activeVote === "tie" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("tie")}>Tie</button>
-            <button className={`button button-secondary ${activeVote === "right" ? "vote-button-active" : ""}`} type="button" disabled={voting} onClick={() => void submitVote("right")}>SONIC</button>
+          <div className="arena-vote-actions">
+            <button
+              type="button"
+              className="button"
+              disabled={!voteUnlocked || voting}
+              data-selected={activeVote === "left" ? "true" : undefined}
+              onClick={() => void submitVote("left")}
+            >
+              php-parkour
+            </button>
+            <button
+              type="button"
+              className="button button-secondary"
+              disabled={!voteUnlocked || voting}
+              data-selected={activeVote === "tie" ? "true" : undefined}
+              onClick={() => void submitVote("tie")}
+            >
+              Tie
+            </button>
+            <button
+              type="button"
+              className="button"
+              disabled={!voteUnlocked || voting}
+              data-selected={activeVote === "right" ? "true" : undefined}
+              onClick={() => void submitVote("right")}
+            >
+              SONIC
+            </button>
           </div>
         </section>
       ) : null}

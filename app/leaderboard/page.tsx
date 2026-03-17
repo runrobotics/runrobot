@@ -35,6 +35,7 @@ export default async function LeaderboardPage() {
             <Link href="/">Home</Link>
             <Link href="/arena">Arena</Link>
             <a href={`${siteBaseUrl}/dashboard`}>Dashboard</a>
+            <a href={`${siteBaseUrl}/leaderboard`}>Official leaderboard</a>
           </nav>
         </div>
       </header>
@@ -45,11 +46,21 @@ export default async function LeaderboardPage() {
             <span className="eyebrow">Leaderboard</span>
             <h1>Simulator rankings by asset pack</h1>
             <p className="lede">
-              Each course keeps an independent head-to-head ELO ladder so php-parkour and SONIC can be compared on the
-              same terrain instead of on different demos.
+              This public page is a reference client for the aggregate leaderboard API. Official production rankings live on
+              runrobot.sh and may use a more advanced ranking pipeline than the example elo.ts helper in this repo.
             </p>
           </div>
         </div>
+      </section>
+
+      <section className="surface feature-card stack-sm">
+        <span className="eyebrow">Reference-only math</span>
+        <h2>elo.ts is educational, not canonical</h2>
+        <p className="text-muted">
+          The public repo shows how pairwise Elo-style math works. The official leaderboard on runrobot.sh is computed
+          server-side from production votes after private filtering, and the production methodology may be stronger than the
+          demo math shown here.
+        </p>
       </section>
 
       <section className="stack-md">
@@ -69,10 +80,12 @@ export default async function LeaderboardPage() {
                   <tr>
                     <th>Simulator</th>
                     <th>Rating</th>
+                    <th>Confidence</th>
+                    <th>Status</th>
                     <th>Wins</th>
                     <th>Losses</th>
                     <th>Ties</th>
-                    <th>Total votes</th>
+                    <th>Counted votes</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -80,10 +93,16 @@ export default async function LeaderboardPage() {
                     <tr key={`${assetPack}-${entry.simulator}`}>
                       <td className={leaderboard.winner === entry.simulator ? "leader" : undefined}>{entry.simulator}</td>
                       <td>{entry.rating}</td>
+                      <td>
+                        {entry.confidence_low !== null && entry.confidence_high !== null
+                          ? `${entry.confidence_low}–${entry.confidence_high}`
+                          : "—"}
+                      </td>
+                      <td>{entry.provisional ? "Provisional" : "Ranked"}</td>
                       <td>{entry.wins}</td>
                       <td>{entry.losses}</td>
                       <td>{entry.ties}</td>
-                      <td>{entry.votes}</td>
+                      <td>{entry.counted_votes}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -1,3 +1,5 @@
+// Reference-only rating helpers for the public repo.
+// Official production rankings on runrobot.sh are computed server-side in runrobot-cloud.
 export const DEFAULT_ELO_RATING = 1500;
 export const DEFAULT_ELO_K = 32;
 

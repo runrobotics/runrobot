@@ -1,7 +1,11 @@
 import type {
   AssetPackId,
+  CreateMatchupControlRequest,
+  CreateMatchupRequest,
   CreateSimulationRequest,
   Leaderboard,
+  MatchupControlResponse,
+  MatchupResource,
   SimulationCatalog,
   SimulationResource,
   VoteRequest,
@@ -58,6 +62,32 @@ export async function createSimulation(input: CreateSimulationRequest, token: st
 
 export async function getSimulation(simulationId: string, token: string) {
   return request<{ simulation: SimulationResource }>(`/simulations/${simulationId}`, {}, token);
+}
+
+export async function createMatchup(input: CreateMatchupRequest, token: string) {
+  return request<{ matchup: MatchupResource }>(
+    "/matchups",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    token,
+  );
+}
+
+export async function getMatchup(matchupId: string, token: string) {
+  return request<{ matchup: MatchupResource }>(`/matchups/${matchupId}`, {}, token);
+}
+
+export async function controlMatchup(matchupId: string, input: CreateMatchupControlRequest, token: string) {
+  return request<MatchupControlResponse>(
+    `/matchups/${matchupId}/control`,
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    token,
+  );
 }
 
 export async function getLeaderboard(assetPack: AssetPackId) {
