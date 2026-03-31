@@ -1,0 +1,44 @@
+apiVersion: runrobot/v1alpha1
+kind: Policy
+metadata:
+  name: php-parkour
+  title: PHP Parkour
+  description: Browser-native PHP Parkour packaged behind the runrobot policy contract.
+package:
+  version: "2026-01-17"
+runtime:
+  kind: browser.mujoco.onnx
+  version: "1"
+  adapter: onnx_metadata_v1
+refs:
+  robot: ./robot.yaml
+  scene: ./scene.yaml
+models:
+  policy: /vendor/php-parkour/mujoco_wasm/dist-desktop/2026-01-17_09-51-30_student-new-loco-old-skill_student.onnx
+  auxiliary:
+    depthBackbone: /vendor/php-parkour/mujoco_wasm/dist-desktop/2026-01-17_09-51-30_student-new-loco-old-skill_depth_backbone.onnx
+observation:
+  source: onnx_metadata
+  termOrder: observation_names
+  history: exported_with_model_metadata
+  scaling: exported_with_model_metadata
+  clipping: exported_with_model_metadata
+action:
+  decode: default_joint_pos + action_scale * model_output
+command:
+  schema: locomotion.velocity.v1
+  fields:
+    - linear_x
+    - linear_y
+    - yaw_rate
+latency:
+  controlDt: 0.02
+  warmupSteps: 1
+reset:
+  mode: mujoco_reset_data
+  expects:
+    - qpos
+    - qvel
+browser:
+  environmentId: classic
+  showClassicCourseVisuals: true

@@ -1,0 +1,32 @@
+apiVersion: runrobot/v1alpha1
+kind: Robot
+metadata:
+  name: unitree-g1
+  title: Unitree G1
+  description: G1 embodiment used by the PHP Parkour browser package.
+robot:
+  key: unitree/g1
+mujoco:
+  embodiment: embedded_in_scene_xml
+  sceneXml: /vendor/php-parkour/mujoco_wasm/assets/scenes/g1_with_terrain.xml
+  assetBundle: /vendor/php-parkour/mujoco_wasm/assets/
+  rootBody: pelvis
+  torsoBody: torso_link
+  actuatorSemantics: mujoco_motor_targets
+joints:
+  ordering:
+    source: policy_metadata
+    field: joint_names
+sensors:
+  orientation: base_quat
+  angularVelocity: base_gyro
+defaultPose:
+  source: policy_metadata
+  field: default_joint_pos
+cameraMounts:
+  depth:
+    body: torso_link
+    position: [0.01, 0.44, -0.01]
+    eulerDegreesXYZ: [1, 27, -89]
+control:
+  conversion: joint_position_pd

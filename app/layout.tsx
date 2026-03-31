@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     default: "RunRobot",
     template: "%s | RunRobot",
   },
-  description: "Launch simulator sessions, compare policies, and manage your RunRobot API key.",
+  description: "Package robot policies once and run the same policy in browser MuJoCo, simulation, and RunRobot Cloud.",
   metadataBase: new URL("https://runrobot.sh"),
 };
 

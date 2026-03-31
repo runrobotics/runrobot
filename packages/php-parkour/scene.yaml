@@ -1,0 +1,21 @@
+apiVersion: runrobot/v1alpha1
+kind: Scene
+metadata:
+  name: classic-parkour
+  title: Classic Parkour
+  description: Default PHP Parkour benchmark course with the G1 embodiment embedded in the XML.
+mujoco:
+  xml: /vendor/php-parkour/mujoco_wasm/assets/scenes/g1_with_terrain.xml
+  assetBundle: /vendor/php-parkour/mujoco_wasm/assets/
+randomization:
+  enabled: false
+  knobs: []
+spawn:
+  mode: deterministic_course_start
+  deterministicSeedInputs:
+    - package_version
+    - shared_seed
+    - reset_index
+reset:
+  mode: episode_reset
+  trigger: manual_or_fall
